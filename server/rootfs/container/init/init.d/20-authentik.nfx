@@ -1,0 +1,92 @@
+# SPDX-FileCopyrightText: © 2026 Nfrastack <code@nfrastack.com>
+#
+# SPDX-License-Identifier: MIT
+
+[init]
+name = 20-authentik
+manifest_version = 1
+run = sequential
+
+[step.authentik-transform]
+op = transform_var
+from = file
+vars = AUTHENTIK_SECRET_KEY,DB_HOST,DB_PORT,DB_NAME,DB_USER,DB_PASS
+on-fail = exit
+
+[step.authentik-configure-mode]
+op = call
+func = authentik_configure_mode
+on-fail = exit
+
+[step.authentik-bootstrap-filesystem]
+op = call
+func = authentik_bootstrap_filesystem
+on-fail = exit
+
+[step.authentik-stop-server]
+[if:ENABLE_SERVER!=true]
+op = service_stop
+name = 30-authentik-server
+
+[step.authentik-stop-worker]
+[if:ENABLE_WORKER!=true]
+op = service_stop
+name = 40-authentik-worker
+
+[step.authentik-stop-proxy]
+[if:ENABLE_PROXY!=true]
+op = service_stop
+name = 50-authentik-outpost-proxy
+
+[step.authentik-require-secret-server]
+[if:ENABLE_SERVER=true]
+op = require
+var = AUTHENTIK_SECRET_KEY
+message = AUTHENTIK_SECRET_KEY is required for server/worker modes
+on-fail = exit
+
+[step.authentik-require-secret-worker]
+[if:ENABLE_WORKER=true]
+op = require
+var = AUTHENTIK_SECRET_KEY
+message = AUTHENTIK_SECRET_KEY is required for server/worker modes
+on-fail = exit
+
+[step.authentik-require-db]
+[if:ENABLE_APP=true]
+[if:DB_PASS=]
+[if:AUTHENTIK_POSTGRESQL__PASSWORD=]
+op = require
+var = DB_PASS
+message = DB_PASS (or AUTHENTIK_POSTGRESQL__PASSWORD) is required for server/worker modes
+on-fail = exit
+
+[step.authentik-require-proxy-host]
+[if:ENABLE_PROXY=true]
+[if:ENABLE_SERVER!=true]
+[if:AUTHENTIK_HOST=]
+op = require
+var = AUTHENTIK_HOST
+message = AUTHENTIK_HOST is required for proxy mode without a local server
+on-fail = exit
+
+[step.authentik-require-proxy-token]
+[if:ENABLE_PROXY=true]
+op = require
+var = AUTHENTIK_TOKEN
+message = AUTHENTIK_TOKEN is required for proxy mode
+on-fail = exit
+
+[step.authentik-custom-files]
+[if:file:${AUTHENTIK_CUSTOM_PATH}=exists]
+op = custom_files
+src = ${AUTHENTIK_CUSTOM_PATH}
+dest = /usr/share/authentik/
+owner = ${AUTHENTIK_USER}:${AUTHENTIK_GROUP}
+on-fail = warn
+
+[step.authentik-custom-scripts]
+[if:file:${AUTHENTIK_CUSTOM_SCRIPTS_PATH}=exists]
+op = custom_scripts
+dir = ${AUTHENTIK_CUSTOM_SCRIPTS_PATH}
+on-fail = warn

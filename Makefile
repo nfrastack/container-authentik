@@ -14,15 +14,16 @@
 #
 # Everything is parameterized
 #   make outpost BUILD_RAC=FALSE BUILD_GUACD=FALSE
-#   make all BASE_IMAGE=docker.io/nfrastack/base:alpine_3.24 AUTHENTIK_VERSION=version/2026.8.5
+#   make all BASE_IMAGE=docker.io/nfrastack/base:alpine_3.25 AUTHENTIK_VERSION=version/2026.11.1
 
 export DOCKER_BUILDKIT=0
 
-BASE_IMAGE       ?= docker.io/nfrastack/base:alpine_3.24
+BASE_IMAGE       ?= docker.io/nfrastack/base:alpine_3.25
+SERVER_BASE_IMAGE ?= ghcr.io/nfrastack/container-nginx
 BUILDER_TAG      ?= nfrastack/authentik-builder:local
 SERVER_TAG       ?= nfrastack/authentik:local
 OUTPOST_TAG      ?= nfrastack/authentik-outpost:local
-AUTHENTIK_VERSION ?= version/2026.11.0
+AUTHENTIK_VERSION ?= version/2026.11.1
 PYTHON_VERSION   ?= 3.14
 PNPM_VERSION     ?= 11.20.0
 
@@ -51,7 +52,7 @@ builder:
 
 server: builder
 	docker build \
-		--build-arg BASE_IMAGE=$(BASE_IMAGE) \
+		--build-arg BASE_IMAGE=$(SERVER_BASE_IMAGE) \
 		-t $(SERVER_TAG) \
 		-f server/Containerfile .
 

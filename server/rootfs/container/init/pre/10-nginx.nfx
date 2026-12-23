@@ -1,0 +1,29 @@
+# SPDX-FileCopyrightText: © 2026 Nfrastack <code@nfrastack.com>
+#
+# SPDX-License-Identifier: MIT
+
+[init]
+name = authentik-nginx-gate
+manifest_version = 1
+
+[step.nginx-site]
+op = env
+set = NGINX_SITE_ENABLED=authentik
+set = NGINX_MODE=proxy
+set = NGINX_PROXY_URL=http://127.0.0.1:${LISTEN_PORT}
+
+[step.nginx-on-server]
+[if:AUTHENTIK_MODE=*server*]
+op = env
+set = ENABLE_NGINX=true
+
+[step.nginx-on-proxy]
+[if:AUTHENTIK_MODE=*proxy*]
+op = env
+set = ENABLE_NGINX=true
+
+[step.nginx-off]
+[if:AUTHENTIK_MODE!=*server*]
+[if:AUTHENTIK_MODE!=*proxy*]
+op = env
+set = ENABLE_NGINX=false

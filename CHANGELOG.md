@@ -1,3 +1,9 @@
+## 2026.11.1 2026-12-28 <code at nfrastack dot com>
+
+   ### Added
+      - NFX
+      - Authentik 2026.11.1
+
 ## 2026.11.0 2026-12-04 <code at nfrastack dot com>
 
    ### Added

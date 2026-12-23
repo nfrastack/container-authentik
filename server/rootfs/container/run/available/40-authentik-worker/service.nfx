@@ -1,0 +1,49 @@
+# SPDX-FileCopyrightText: © 2026 Nfrastack <code@nfrastack.com>
+#
+# SPDX-License-Identifier: MIT
+
+[service]
+manifest_version = 1
+command = /usr/local/bin/ak
+args = worker
+user = authentik
+dir = /usr/share/authentik
+name = authentik-worker
+version_from = buildlog:Authentik
+
+[env]
+VIRTUAL_ENV = /opt/authentik
+PATH = /opt/authentik/bin:/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin
+HOME = /opt/authentik
+AUTHENTIK_POSTGRESQL__HOST = ${AUTHENTIK_POSTGRESQL__HOST:-${DB_HOST}}
+AUTHENTIK_POSTGRESQL__PORT = ${AUTHENTIK_POSTGRESQL__PORT:-${DB_PORT}}
+AUTHENTIK_POSTGRESQL__NAME = ${AUTHENTIK_POSTGRESQL__NAME:-${DB_NAME}}
+AUTHENTIK_POSTGRESQL__USER = ${AUTHENTIK_POSTGRESQL__USER:-${DB_USER}}
+AUTHENTIK_POSTGRESQL__PASSWORD = ${AUTHENTIK_POSTGRESQL__PASSWORD:-${DB_PASS}}
+AUTHENTIK_STORAGE__FILE__PATH = ${AUTHENTIK_STORAGE__FILE__PATH:-${DATA_PATH}}
+AUTHENTIK_EMAIL__TEMPLATE_DIR = ${AUTHENTIK_EMAIL__TEMPLATE_DIR:-${TEMPLATE_PATH}}
+AUTHENTIK_BLUEPRINTS_DIR = ${AUTHENTIK_BLUEPRINTS_DIR:-${BLUEPRINTS_PATH}}
+AUTHENTIK_CERT_DISCOVERY_DIR = ${AUTHENTIK_CERT_DISCOVERY_DIR:-${CERTS_PATH}}
+AUTHENTIK_LISTEN__HTTP = ${AUTHENTIK_LISTEN__HTTP:-127.0.0.1:${WORKER_HTTP_PORT}}
+AUTHENTIK_LISTEN__METRICS = ${AUTHENTIK_LISTEN__METRICS:-[::]:${WORKER_METRICS_PORT}}
+PROMETHEUS_MULTIPROC_PATH = ${METRICS_PATH}
+
+[log]
+type = file
+path = ${WORKER_LOG_PATH%/}/${WORKER_LOG_FILE}
+prefix = [authentik-worker]
+prefix_file =
+timestamp_file =
+owner = ${AUTHENTIK_USER}:${AUTHENTIK_GROUP}
+mode = 640
+rotate = true
+
+[if:WORKER_LOG_TYPE=console]
+log.type = console
+
+[if:WORKER_LOG_TYPE=both]
+log.type = both
+
+[restart]
+restarts = 0
+forever = true

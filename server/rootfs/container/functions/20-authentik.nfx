@@ -1,0 +1,62 @@
+# SPDX-FileCopyrightText: © 2026 Nfrastack <code@nfrastack.com>
+#
+# SPDX-License-Identifier: MIT
+
+[func.authentik_configure_mode]
+
+[func.authentik_configure_mode.body.server]
+[if:AUTHENTIK_MODE=*server*]
+op = env
+set = ENABLE_SERVER=true
+set = ENABLE_APP=true
+
+[func.authentik_configure_mode.body.worker]
+[if:AUTHENTIK_MODE=*worker*]
+op = env
+set = ENABLE_WORKER=true
+set = ENABLE_APP=true
+
+[func.authentik_configure_mode.body.proxy]
+[if:AUTHENTIK_MODE=*proxy*]
+op = env
+set = ENABLE_PROXY=true
+
+[func.authentik_bootstrap_filesystem]
+
+[func.authentik_bootstrap_filesystem.body.app-dirs]
+[if:ENABLE_APP=true]
+op = create_folder
+path = ${CERTS_PATH},${DATA_PATH},/media,${BLUEPRINTS_PATH},${TEMPLATE_PATH}
+owner = ${AUTHENTIK_USER:-authentik}:${AUTHENTIK_GROUP:-authentik}
+mode = 755
+on-fail = exit
+
+[func.authentik_bootstrap_filesystem.body.log-dir]
+op = create_folder
+path = ${LOG_PATH}
+owner = ${AUTHENTIK_USER:-authentik}:${AUTHENTIK_GROUP:-authentik}
+mode = 775
+on-fail = warn
+
+[func.authentik_bootstrap_filesystem.body.media-link]
+[if:ENABLE_APP=true]
+[if:file:${DATA_PATH%/}/media=missing]
+op = symlink
+src = /media
+dest = ${DATA_PATH%/}/media
+on-fail = warn
+
+[func.authentik_bootstrap_filesystem.body.metrics-dir]
+op = create_folder
+path = ${METRICS_PATH}
+owner = ${AUTHENTIK_USER:-authentik}:${AUTHENTIK_GROUP:-authentik}
+mode = 755
+on-fail = warn
+
+[func.authentik_bootstrap_filesystem.body.proxy-metrics-dir]
+[if:ENABLE_PROXY=true]
+op = create_folder
+path = ${METRICS_PATH%/}/proxy
+owner = ${AUTHENTIK_USER:-authentik}:${AUTHENTIK_GROUP:-authentik}
+mode = 755
+on-fail = warn

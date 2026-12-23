@@ -1,0 +1,30 @@
+# SPDX-FileCopyrightText: © 2026 Nfrastack <code@nfrastack.com>
+#
+# SPDX-License-Identifier: MIT
+
+[service]
+manifest_version = 1
+command = guacd
+args = -f -b ${GUACD_HOST} -l ${GUACD_PORT} -L ${LOG_LEVEL}
+user = ${OUTPOST_USER}
+name = guacd
+
+[log]
+type = file
+path = ${GUACD_LOG_PATH%/}/${GUACD_LOG_FILE}
+prefix = [guacd]
+prefix_file =
+timestamp_file =
+owner = ${OUTPOST_USER}:${OUTPOST_GROUP}
+mode = 640
+rotate = true
+
+[if:GUACD_LOG_TYPE=console]
+log.type = console
+
+[if:GUACD_LOG_TYPE=both]
+log.type = both
+
+[restart]
+restarts = 0
+forever = true

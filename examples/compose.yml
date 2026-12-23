@@ -26,6 +26,9 @@ services:
       - DB_NAME=authentik
       - DB_USER=authentik
       - DB_PASS=redacted
+    depends_on:
+      auth-example-com-db:
+        condition: service_healthy
     networks:
       - proxy
       - services
@@ -46,6 +49,12 @@ services:
     networks:
       - services
     restart: always
+    healthcheck:
+      test: ["CMD", "nfx", "wait", "--timeout", "5s", "pgsql", "127.0.0.1", "5432"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
 
   auth-example-com-db-backup:
     image: docker.io/nfrastack/db-backup:latest
@@ -65,6 +74,9 @@ services:
       - DB01_PASS=password
       - DB01_BACKUP_INTERVAL=1440
       - DB01_BACKUP_BEGIN=0000
+    depends_on:
+      auth-example-com-db:
+        condition: service_healthy
     networks:
       - services
     restart: always

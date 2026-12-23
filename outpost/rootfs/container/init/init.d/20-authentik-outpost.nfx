@@ -1,0 +1,83 @@
+# SPDX-FileCopyrightText: © 2026 Nfrastack <code@nfrastack.com>
+#
+# SPDX-License-Identifier: MIT
+
+[init]
+name = 20-authentik-outpost
+manifest_version = 1
+run = sequential
+
+[step.outpost-transform]
+op = transform_var
+from = file
+vars = AUTHENTIK_TOKEN,AUTHENTIK_TOKEN_LDAP,AUTHENTIK_TOKEN_PROXY,AUTHENTIK_TOKEN_RAC,AUTHENTIK_TOKEN_RADIUS
+on-fail = exit
+
+[step.outpost-configure]
+op = call
+func = outpost_configure
+on-fail = exit
+
+[step.outpost-bootstrap-filesystem]
+op = call
+func = outpost_bootstrap_filesystem
+on-fail = exit
+
+[step.outpost-stop-proxy]
+[if:ENABLE_PROXY!=true]
+op = service_stop
+name = 30-outpost-proxy
+
+[step.outpost-stop-ldap]
+[if:ENABLE_LDAP!=true]
+op = service_stop
+name = 40-outpost-ldap
+
+[step.outpost-stop-radius]
+[if:ENABLE_RADIUS!=true]
+op = service_stop
+name = 50-outpost-radius
+
+[step.outpost-stop-rac]
+[if:ENABLE_RAC!=true]
+op = service_stop
+name = 60-outpost-rac
+
+[step.outpost-stop-guacd]
+[if:ENABLE_RAC!=true]
+op = service_stop
+name = 61-guacd
+
+[step.outpost-require-host]
+op = require
+var = AUTHENTIK_HOST
+message = AUTHENTIK_HOST is required (URL of the authentik server)
+on-fail = exit
+
+[step.outpost-require-proxy-token]
+[if:ENABLE_PROXY=true]
+op = require
+var = AUTHENTIK_TOKEN_PROXY
+message = OUTPOST_TYPE entry 'proxy' has no token - set AUTHENTIK_TOKEN_PROXY or AUTHENTIK_TOKEN
+on-fail = exit
+
+[step.outpost-require-ldap-token]
+[if:ENABLE_LDAP=true]
+op = require
+var = AUTHENTIK_TOKEN_LDAP
+message = OUTPOST_TYPE entry 'ldap' has no token - set AUTHENTIK_TOKEN_LDAP or AUTHENTIK_TOKEN
+on-fail = exit
+
+[step.outpost-require-radius-token]
+[if:ENABLE_RADIUS=true]
+op = require
+var = AUTHENTIK_TOKEN_RADIUS
+message = OUTPOST_TYPE entry 'radius' has no token - set AUTHENTIK_TOKEN_RADIUS or AUTHENTIK_TOKEN
+on-fail = exit
+
+[step.outpost-require-rac-token]
+[if:ENABLE_RAC=true]
+op = require
+var = AUTHENTIK_TOKEN_RAC
+message = OUTPOST_TYPE entry 'rac' has no token - set AUTHENTIK_TOKEN_RAC or AUTHENTIK_TOKEN
+on-fail = exit

@@ -1,3 +1,19 @@
+name: "container build (all images)"
+
+env:
+
+  AUTHENTIK_VERSION: ${{ inputs.authentik_version || 'version/2026.11.1' }}
+  BASE_IMAGE: ${{ inputs.base_image || 'docker.io/nfrastack/base:alpine_3.25' }}
+  NGINX_BASE_IMAGE: ghcr.io/nfrastack/container-nginx
+
+  PYTHON_VERSION: ${{ inputs.python_version || '3.14' }}
+  PNPM_VERSION: ${{ inputs.pnpm_version || '11.20.0' }}
+
+  HARDEN: ${{ inputs.harden || 'true' }}
+  HARDEN_LEVEL: ${{ inputs.harden_level || 'default' }}
+
+  BUILDER_TAG: nfrastack/authentik-builder:local
+
 on:
   push:
     paths:
@@ -9,26 +25,26 @@ on:
       - '!/zabbix_templates/*'
   workflow_dispatch:
     inputs:
+      harden:
+        description: "false | true | both"
+        required: false
+        default: 'false'
+      harden_level:
+        description: "default | ultra | minimal"
+        required: false
+        default: 'default'
       base_image:
-        description: 'Base image'
+        description: 'Base image (override)'
         required: false
       authentik_version:
-        description: 'Authentik pin'
+        description: 'Authentik pin (override)'
         required: false
       python_version:
-        description: 'Python version'
+        description: 'Python version (override)'
         required: false
       pnpm_version:
-        description: 'pnpm version'
+        description: 'pnpm version (override)'
         required: false
-
-env:
-  BASE_IMAGE: ${{ inputs.base_image || 'docker.io/nfrastack/base:alpine_3.24' }}
-  AUTHENTIK_VERSION: ${{ inputs.authentik_version || 'version/2026.8.5' }}
-  PYTHON_VERSION: ${{ inputs.python_version || '3.14' }}
-  PNPM_VERSION: ${{ inputs.pnpm_version || '11.20.0' }}
-  BUILDER_TAG: nfrastack/authentik-builder:local
-
 jobs:
   prepare:
     uses: nfrastack/gha/.github/workflows/artifacts-encrypt.yml@main
@@ -39,6 +55,9 @@ jobs:
     runs-on: ubuntu-latest
     needs: prepare
     if: github.event_name != 'pull_request'
+    outputs:
+      hs: ${{ steps.harden_server.outcome }}
+      ho: ${{ steps.harden_outpost.outcome }}
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -93,6 +112,10 @@ jobs:
           done
           echo "version=${VERSION}"
           SHA_SHORT="${GITHUB_SHA:0:12}"
+
+          HARDEN_INPUT="$(echo "${HARDEN:-false}" | tr '[:upper:]' '[:lower:]')"
+          case "${HARDEN_INPUT}" in true|both) HARDEN_MODE="${HARDEN_INPUT}" ;; *) HARDEN_MODE="off" ;; esac
+          echo "harden_mode=${HARDEN_MODE}" >> $GITHUB_OUTPUT
 
           SERVER_TAGS=""
           OUTPOST_TAGS=""
@@ -153,7 +176,7 @@ jobs:
           provenance: false
           tags: ${{ steps.tags.outputs.server_staging }}
           build-args: |
-            BASE_IMAGE=${{ env.BASE_IMAGE }}
+            BASE_IMAGE=${{ env.NGINX_BASE_IMAGE }}
 
       - name: Build and push outpost (amd64 staging)
         uses: docker/build-push-action@v7
@@ -167,11 +190,59 @@ jobs:
           build-args: |
             BASE_IMAGE=${{ env.BASE_IMAGE }}
 
+      - name: Write harden Containerfile
+        if: ${{ steps.tags.outputs.harden_mode == 'true' || steps.tags.outputs.harden_mode == 'both' }}
+        env:
+          INPUT_HARDEN_LEVEL: ${{ env.HARDEN_LEVEL }}
+        shell: bash
+        run: |
+          case "${INPUT_HARDEN_LEVEL:-default}" in
+            ultra) HARDEN_RUN="CONTAINER_HARDEN_LOCK_BUSYBOX=true nfx container harden --rm bin/bash,bin/sh,bin/ash" ;;
+            minimal) HARDEN_RUN="nfx container harden --keep-shells" ;;
+            *) HARDEN_RUN="nfx container harden" ;;
+          esac
+          cat > Containerfile.harden <<EOF
+          ARG STAGING_IMAGE
+          FROM \${STAGING_IMAGE}
+          RUN ${HARDEN_RUN}
+          EOF
+
+      - name: Harden server (amd64)
+        id: harden_server
+        if: ${{ steps.tags.outputs.harden_mode == 'true' || steps.tags.outputs.harden_mode == 'both' }}
+        continue-on-error: true
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ./Containerfile.harden
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          tags: ${{ steps.tags.outputs.server_staging }}-hardened
+          build-args: STAGING_IMAGE=${{ steps.tags.outputs.server_staging }}
+
+      - name: Harden outpost (amd64)
+        id: harden_outpost
+        if: ${{ steps.tags.outputs.harden_mode == 'true' || steps.tags.outputs.harden_mode == 'both' }}
+        continue-on-error: true
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ./Containerfile.harden
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          tags: ${{ steps.tags.outputs.outpost_staging }}-hardened
+          build-args: STAGING_IMAGE=${{ steps.tags.outputs.outpost_staging }}
+
   build-arm64:
     name: "build-arm64"
     runs-on: ubuntu-24.04-arm
     needs: prepare
     if: github.event_name != 'pull_request'
+    outputs:
+      hs: ${{ steps.harden_server.outcome }}
+      ho: ${{ steps.harden_outpost.outcome }}
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -227,6 +298,10 @@ jobs:
           echo "version=${VERSION}"
           SHA_SHORT="${GITHUB_SHA:0:12}"
 
+          HARDEN_INPUT="$(echo "${HARDEN:-false}" | tr '[:upper:]' '[:lower:]')"
+          case "${HARDEN_INPUT}" in true|both) HARDEN_MODE="${HARDEN_INPUT}" ;; *) HARDEN_MODE="off" ;; esac
+          echo "harden_mode=${HARDEN_MODE}" >> $GITHUB_OUTPUT
+
           SERVER_TAGS=""
           OUTPOST_TAGS=""
           add_server() {
@@ -276,7 +351,7 @@ jobs:
             PYTHON_VERSION=${{ env.PYTHON_VERSION }}
             PNPM_VERSION=${{ env.PNPM_VERSION }}
 
-      - name: Build and push server
+      - name: Build and push server (arm64 staging)
         uses: docker/build-push-action@v7
         with:
           context: .
@@ -286,9 +361,9 @@ jobs:
           provenance: false
           tags: ${{ steps.tags.outputs.server_staging }}
           build-args: |
-            BASE_IMAGE=${{ env.BASE_IMAGE }}
+            BASE_IMAGE=${{ env.NGINX_BASE_IMAGE }}
 
-      - name: Build and push outpost
+      - name: Build and push outpost (arm64 staging)
         uses: docker/build-push-action@v7
         with:
           context: .
@@ -299,6 +374,51 @@ jobs:
           tags: ${{ steps.tags.outputs.outpost_staging }}
           build-args: |
             BASE_IMAGE=${{ env.BASE_IMAGE }}
+
+      - name: Write harden Containerfile
+        if: ${{ steps.tags.outputs.harden_mode == 'true' || steps.tags.outputs.harden_mode == 'both' }}
+        env:
+          INPUT_HARDEN_LEVEL: ${{ env.HARDEN_LEVEL }}
+        shell: bash
+        run: |
+          case "${INPUT_HARDEN_LEVEL:-default}" in
+            ultra) HARDEN_RUN="CONTAINER_HARDEN_LOCK_BUSYBOX=true nfx container harden --rm bin/bash,bin/sh,bin/ash" ;;
+            minimal) HARDEN_RUN="nfx container harden --keep-shells" ;;
+            *) HARDEN_RUN="nfx container harden" ;;
+          esac
+          cat > Containerfile.harden <<EOF
+          ARG STAGING_IMAGE
+          FROM \${STAGING_IMAGE}
+          RUN ${HARDEN_RUN}
+          EOF
+
+      - name: Harden server (arm64)
+        id: harden_server
+        if: ${{ steps.tags.outputs.harden_mode == 'true' || steps.tags.outputs.harden_mode == 'both' }}
+        continue-on-error: true
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ./Containerfile.harden
+          platforms: linux/arm64
+          push: true
+          provenance: false
+          tags: ${{ steps.tags.outputs.server_staging }}-hardened
+          build-args: STAGING_IMAGE=${{ steps.tags.outputs.server_staging }}
+
+      - name: Harden outpost (arm64)
+        id: harden_outpost
+        if: ${{ steps.tags.outputs.harden_mode == 'true' || steps.tags.outputs.harden_mode == 'both' }}
+        continue-on-error: true
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ./Containerfile.harden
+          platforms: linux/arm64
+          push: true
+          provenance: false
+          tags: ${{ steps.tags.outputs.outpost_staging }}-hardened
+          build-args: STAGING_IMAGE=${{ steps.tags.outputs.outpost_staging }}
 
   manifest:
     name: "manifest"
@@ -352,15 +472,22 @@ jobs:
           fi
           SERVER_TAGS="${SERVER_TAGS#,}"
           OUTPOST_TAGS="${OUTPOST_TAGS#,}"
-          echo "server_tags=${SERVER_TAGS}" >> $GITHUB_OUTPUT
-          echo "outpost_tags=${OUTPOST_TAGS}" >> $GITHUB_OUTPUT
+
+          HARDEN_INPUT="$(echo "${HARDEN:-false}" | tr '[:upper:]' '[:lower:]')"
+          case "${HARDEN_INPUT}" in true|both) HARDEN_MODE="${HARDEN_INPUT}" ;; *) HARDEN_MODE="off" ;; esac
+          SERVER_TAGS_HARDENED="$(echo "$SERVER_TAGS" | tr ',' '\n' | sed 's/$/-hardened/' | paste -sd, -)"
+          OUTPOST_TAGS_HARDENED="$(echo "$OUTPOST_TAGS" | tr ',' '\n' | sed 's/$/-hardened/' | paste -sd, -)"
+
           STAGING="ghcr.io/${GITHUB_REPOSITORY}:ci-${SHA_SHORT}"
           echo "amd64_server=${STAGING}-server-amd64" >> $GITHUB_OUTPUT
           echo "arm64_server=${STAGING}-server-arm64" >> $GITHUB_OUTPUT
           echo "amd64_outpost=${STAGING}-outpost-amd64" >> $GITHUB_OUTPUT
           echo "arm64_outpost=${STAGING}-outpost-arm64" >> $GITHUB_OUTPUT
-          echo "server_tags=${SERVER_TAGS}"
-          echo "outpost_tags=${OUTPOST_TAGS}"
+          echo "server_tags=${SERVER_TAGS}" >> $GITHUB_OUTPUT
+          echo "outpost_tags=${OUTPOST_TAGS}" >> $GITHUB_OUTPUT
+          echo "harden_mode=${HARDEN_MODE}" >> $GITHUB_OUTPUT
+          echo "server_tags_hardened=${SERVER_TAGS_HARDENED}" >> $GITHUB_OUTPUT
+          echo "outpost_tags_hardened=${OUTPOST_TAGS_HARDENED}" >> $GITHUB_OUTPUT
 
       - name: Login to DockerHub
         uses: docker/login-action@v4
@@ -382,14 +509,23 @@ jobs:
         env:
           SERVER_TAGS: ${{ steps.tags.outputs.server_tags }}
           OUTPOST_TAGS: ${{ steps.tags.outputs.outpost_tags }}
+          SERVER_TAGS_HARDENED: ${{ steps.tags.outputs.server_tags_hardened }}
+          OUTPOST_TAGS_HARDENED: ${{ steps.tags.outputs.outpost_tags_hardened }}
+          HARDEN_MODE: ${{ steps.tags.outputs.harden_mode }}
           AMD64_SERVER: ${{ steps.tags.outputs.amd64_server }}
           ARM64_SERVER: ${{ steps.tags.outputs.arm64_server }}
           AMD64_OUTPOST: ${{ steps.tags.outputs.amd64_outpost }}
           ARM64_OUTPOST: ${{ steps.tags.outputs.arm64_outpost }}
           AMD64_RESULT: ${{ needs.build-amd64.result }}
           ARM64_RESULT: ${{ needs.build-arm64.result }}
+          A_HS: ${{ needs.build-amd64.outputs.hs }}
+          A_HO: ${{ needs.build-amd64.outputs.ho }}
+          M_HS: ${{ needs.build-arm64.outputs.hs }}
+          M_HO: ${{ needs.build-arm64.outputs.ho }}
         shell: bash
         run: |
+          HARDEN_MODE="$(echo "${HARDEN_MODE:-off}" | tr '[:upper:]' '[:lower:]')"
+
           manifest_one() {
             sources=""
             if [ "${AMD64_RESULT}" = "success" ] ; then
@@ -411,8 +547,45 @@ jobs:
               docker buildx imagetools create -t "${tag}" ${sources}
             done
           }
-          manifest_one "${SERVER_TAGS}" "${AMD64_SERVER}" "${ARM64_SERVER}"
-          manifest_one "${OUTPOST_TAGS}" "${AMD64_OUTPOST}" "${ARM64_OUTPOST}"
+
+          # In overwrite (true) mode, publish hardened content under the
+          # normal release tags, falling back to the standard image per arch.
+          SRV_A="${AMD64_SERVER}"; SRV_M="${ARM64_SERVER}"
+          OUT_A="${AMD64_OUTPOST}"; OUT_M="${ARM64_OUTPOST}"
+          if [ "${HARDEN_MODE}" = "true" ] ; then
+            if [ "${A_HS}" = "success" ] ; then SRV_A="${AMD64_SERVER}-hardened"; else echo "::warning::amd64 server hardening failed, using standard image"; fi
+            if [ "${M_HS}" = "success" ] ; then SRV_M="${ARM64_SERVER}-hardened"; else echo "::warning::arm64 server hardening failed, using standard image"; fi
+            if [ "${A_HO}" = "success" ] ; then OUT_A="${AMD64_OUTPOST}-hardened"; else echo "::warning::amd64 outpost hardening failed, using standard image"; fi
+            if [ "${M_HO}" = "success" ] ; then OUT_M="${ARM64_OUTPOST}-hardened"; else echo "::warning::arm64 outpost hardening failed, using standard image"; fi
+          fi
+
+          manifest_one "${SERVER_TAGS}" "${SRV_A}" "${SRV_M}"
+          manifest_one "${OUTPOST_TAGS}" "${OUT_A}" "${OUT_M}"
+
+          # In both mode, also publish the hardened per-arch staging images
+          # under the -hardened release tags. Failed harden steps are skipped.
+          if [ "${HARDEN_MODE}" = "both" ] ; then
+            manifest_hardened() {
+              tags="$1"; a_hard="$2"; m_hard="$3"; a_oc="$4"; m_oc="$5"
+              src=""
+              if [ "${AMD64_RESULT}" = "success" ] && [ "${a_oc}" = "success" ] ; then src="${a_hard}"; fi
+              if [ "${ARM64_RESULT}" = "success" ] && [ "${m_oc}" = "success" ] ; then src="${src} ${m_hard}"; fi
+              src="$(echo "${src}" | xargs)"
+              if [ -z "${src}" ] ; then
+                echo "::warning::No successful hardened builds for ${tags}, skipping hardened tags"
+                return 0
+              fi
+              IFS=',' read -ra HTAGS <<< "${tags}"
+              for tag in "${HTAGS[@]}" ; do
+                tag="$(echo "${tag}" | xargs)"
+                if [ -z "${tag}" ] ; then continue; fi
+                echo "Creating hardened manifest for: ${tag}"
+                docker buildx imagetools create -t "${tag}" ${src}
+              done
+            }
+            manifest_hardened "${SERVER_TAGS_HARDENED}" "${AMD64_SERVER}-hardened" "${ARM64_SERVER}-hardened" "${A_HS}" "${M_HS}"
+            manifest_hardened "${OUTPOST_TAGS_HARDENED}" "${AMD64_OUTPOST}-hardened" "${ARM64_OUTPOST}-hardened" "${A_HO}" "${M_HO}"
+          fi
 
       - name: Delete staging tags
         if: always()

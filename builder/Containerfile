@@ -16,18 +16,23 @@ LABEL \
         org.opencontainers.image.licenses="MIT"
 
 ARG \
-    AUTHENTIK_VERSION="version/2026.11.0" \
+    AUTHENTIK_VERSION="version/2026.11.1" \
     AUTHENTIK_REPO_URL="https://github.com/goauthentik/authentik" \
     PYTHON_VERSION="3.14" \
     PNPM_VERSION="11.20.0" \
     AUTHENTIK_USER \
     AUTHENTIK_GROUP
 
+ARG GIT_SHA
+
+ARG CARGO_BUILD_JOBS=2
+ARG CMAKE_BUILD_PARALLEL_LEVEL=2
+
 COPY builder/patches/ /usr/src/patches
 
-COPY CHANGELOG.md /usr/src/container/CHANGELOG.md
-COPY LICENSE /usr/src/container/LICENSE
-COPY README.md /usr/src/container/README.md
+COPY build-assets /build-assets
+
+COPY CHANGELOG.md LICENSE README.md build-rules /usr/src/container/
 
 ENV \
     AUTHENTIK_USER=${AUTHENTIK_USER:-"authentik"} \
@@ -36,8 +41,10 @@ ENV \
     IMAGE_REPO_URL="https://github.com/nfrastack/container-authentik/"
 
 RUN echo "" && \
+    set -a && \
     BUILDER_BUILD_DEPS_ALPINE=" \
                                     build-base \
+                                    curl \
                                     clang \
                                     clang22-dev \
                                     cmake \
@@ -67,28 +74,38 @@ RUN echo "" && \
                                     zlib-dev \
                                 " \
                                 && \
-    source /container/base/functions/container/build && \
-    container_build_log image && \
-    create_user ${AUTHENTIK_USER} 1000 ${AUTHENTIK_GROUP} 1000 /opt/authentik && \
-    package update && \
-    package upgrade && \
-    package install \
+    nfx build log image && \
+    nfx user add --uid 1000 --gid 1000 --group ${AUTHENTIK_GROUP} --home /opt/authentik ${AUTHENTIK_USER} && \
+    nfx package update && \
+    nfx package upgrade && \
+    nfx package install \
                         BUILDER_BUILD_DEPS \
                         && \
-    package build go buildtime && \
-    package build python "${PYTHON_VERSION}" && \
-    pip install --break-system-packages uv && \
+    nfx package build go buildtime && \
+    nfx package build python "${PYTHON_VERSION}" && \
+    python3 -m pip install --break-system-packages uv && \
     \
-    clone_git_repo "${AUTHENTIK_REPO_URL}" "${AUTHENTIK_VERSION}" /usr/src/authentik && \
+    nfx build repo clone "${AUTHENTIK_REPO_URL}" "${AUTHENTIK_VERSION}" /usr/src/authentik && \
+    nfx build assets src /build-assets/src /usr/src/authentik && \
+    nfx build assets scripts /build-assets/scripts && \
     \
     RUST_VERSION=$(sed -n 's/channel = "\(.*\)"/\1/p' /usr/src/authentik/rust-toolchain.toml) && \
-    package build rust "${RUST_VERSION}" buildtime && \
+    RUSTUP_TARGET="$(uname -m)-unknown-linux-musl" && \
+    curl -fsSL "https://static.rust-lang.org/rustup/dist/${RUSTUP_TARGET}/rustup-init" -o /tmp/rustup-init && \
+    chmod +x /tmp/rustup-init && \
+    /tmp/rustup-init -y --profile minimal --default-toolchain "${RUST_VERSION}" && \
+    rm -f /tmp/rustup-init && \
+    export PATH="/root/.cargo/bin:${PATH}" && \
     export LIBCLANG_PATH="/usr/lib/llvm22/lib" && \
-    export RUSTFLAGS="-L /usr/lib --cfg tokio_unstable -C strip=symbols" && \
+    export RUSTFLAGS="-L /usr/lib -L /usr/local/lib --cfg tokio_unstable -C strip=symbols" && \
     export AWS_LC_FIPS_SYS_CC=clang && \
+    export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}" && \
+    export CMAKE_BUILD_PARALLEL_LEVEL="${CMAKE_BUILD_PARALLEL_LEVEL:-2}" && \
+    export RUSTUP_TOOLCHAIN="${RUST_VERSION}-${RUSTUP_TARGET}" && \
+    export RUSTUP_OFFLINE=1 && \
     \
     npm install -g "pnpm@${PNPM_VERSION}" && \
-    container_build_log add "pnpm" "${PNPM_VERSION}" "https://pnpm.io" && \
+    nfx build log add "pnpm" "${PNPM_VERSION}" "https://pnpm.io" && \
     \
     export UV_COMPILE_BYTECODE=1 && \
     export UV_LINK_MODE=copy && \
@@ -98,7 +115,7 @@ RUN echo "" && \
     uv venv /opt/authentik \
         --python /usr/local/bin/python$(echo ${PYTHON_VERSION} | cut -d. -f1-2) && \
     chown -R "${AUTHENTIK_USER}":"${AUTHENTIK_GROUP}" /opt/authentik && \
-    source /opt/authentik/bin/activate && \
+    . /opt/authentik/bin/activate && \
     cd /usr/src/authentik && \
     UV_PROJECT_ENVIRONMENT=/opt/authentik \
         uv sync --locked --no-install-project --no-dev && \
@@ -107,10 +124,19 @@ RUN echo "" && \
     pnpm --dir web run build && \
     \
     PYMM=$(echo ${PYTHON_VERSION} | cut -d. -f1-2) && \
-    if [ ! -f "/usr/src/python/libpython${PYMM}.a" ]; then \
-        make -C /usr/src/python -j"$(nproc)" "libpython${PYMM}.a"; \
+    if [ ! -f "/usr/local/lib/libpython${PYMM}.a" ]; then \
+        PYVER=$(/usr/local/bin/python3 -c 'import sys;print("%d.%d.%d"%sys.version_info[:3])') && \
+        echo "libpython${PYMM}.a absent after nfx python build; compiling from source ${PYVER}" && \
+        ( \
+            mkdir -p /tmp/py-static && cd /tmp/py-static && \
+            curl -fsSL "https://www.python.org/ftp/python/${PYVER}/Python-${PYVER}.tar.xz" -o py.tar.xz && \
+            tar xf py.tar.xz --strip-components=1 && \
+            ./configure --prefix=/usr/local && \
+            make -j"${CARGO_BUILD_JOBS:-2}" "libpython${PYMM}.a" && \
+            cp "libpython${PYMM}.a" /usr/local/lib/ ; \
+        ) ; \
     fi && \
-    cp "/usr/src/python/libpython${PYMM}.a" /usr/local/lib/ && \
+    test -f "/usr/local/lib/libpython${PYMM}.a" && \
     \
     cargo fetch --locked && \
     if [ "$(uname -m)" = "aarch64" ] ; then \
@@ -126,14 +152,14 @@ RUN echo "" && \
         grep -q 'put_set_thread_local_error' "${SI_SRC}"; \
     fi && \
     cargo build --package authentik --no-default-features --features core,proxy --locked --release && \
-    container_build_log add "Authentik (rust core,proxy)" "${AUTHENTIK_VERSION}" "${AUTHENTIK_REPO_URL}" && \
+    nfx build log add "Authentik (rust core,proxy)" "${AUTHENTIK_VERSION}" "${AUTHENTIK_REPO_URL}" && \
     \
     export CGO_ENABLED=0 && \
     export GOFLAGS="-trimpath" && \
     go build -ldflags "-s -w" -tags outpost_static_embed -o /tmp/authentik-ldap ./cmd/ldap && \
     go build -ldflags "-s -w" -tags outpost_static_embed -o /tmp/authentik-radius ./cmd/radius && \
     go build -ldflags "-s -w" -tags outpost_static_embed -o /tmp/authentik-rac ./cmd/rac && \
-    container_build_log add "Authentik outposts (go)" "${AUTHENTIK_VERSION}" "${AUTHENTIK_REPO_URL}" && \
+    nfx build log add "Authentik outposts (go)" "${AUTHENTIK_VERSION}" "${AUTHENTIK_REPO_URL}" && \
     \
     rm -rf /usr/local/bin/pnpm /usr/local/bin/pnpx \
            /usr/local/bin/uv /usr/local/bin/uvx \
@@ -180,7 +206,7 @@ RUN echo "" && \
         /opt/authentik/lib/python*/site-packages/*.dist-info/direct_url.json && \
     mv /opt/authentik /out/venv && \
     chown -R "${AUTHENTIK_USER}":"${AUTHENTIK_GROUP}" /out && \
-    container_build_log add "Authentik" "${AUTHENTIK_VERSION}" "${AUTHENTIK_REPO_URL}" && \
+    nfx build log add "Authentik" "${AUTHENTIK_VERSION}" "${AUTHENTIK_REPO_URL}" && \
     { \
         echo "AUTHENTIK_VERSION=\"${AUTHENTIK_VERSION}\"" ; \
         echo "RUST_VERSION=\"${RUST_VERSION}\"" ; \
@@ -188,7 +214,8 @@ RUN echo "" && \
         echo "PYTHON_VERSION=\"$(/usr/local/bin/python3 --version 2>&1 | awk '{print $2}')\"" ; \
         echo "PNPM_VERSION=\"${PNPM_VERSION}\"" ; \
     } > /out/versions.env && \
-    rm -rf /root/.cache \
+    rm -rf /build-assets \
+           /root/.cache \
            /root/.local \
            /root/.npm \
            /root/go \
@@ -196,6 +223,6 @@ RUN echo "" && \
            /usr/src/python \
            /usr/src/patches \
            /tmp/authentik-* && \
-    package cleanup && \
+    nfx package cleanup && \
     cat /out/versions.env && \
     ls -la /out/bin /out/share

@@ -26,8 +26,9 @@ ARG \
     BUILD_RAC="TRUE" \
     BUILD_GUACD="TRUE"
 
-COPY CHANGELOG.md /usr/src/container/CHANGELOG.md
-COPY LICENSE /usr/src/container/LICENSE
+ARG GIT_SHA
+
+COPY CHANGELOG.md LICENSE build-rules /usr/src/container/
 COPY outpost/README.md /usr/src/container/README.md
 
 COPY --from=nfrastack/authentik-builder:local /out/bin/authentik /usr/local/bin/authentik
@@ -44,6 +45,7 @@ ENV \
     IMAGE_REPO_URL="https://github.com/nfrastack/container-authentik/"
 
 RUN echo "" && \
+    set -a && \
     OUTPOST_RUN_DEPS_ALPINE=" \
                                     jq \
                                     libgcc \
@@ -57,42 +59,42 @@ RUN echo "" && \
                                     guacamole-server-vnc \
                                " \
                                && \
-    source /container/base/functions/container/build && \
-    container_build_log image && \
-    source /tmp/builder-versions.env && \
-    container_build_log add "Go" "${GO_VERSION}" "https://go.dev" && \
-    container_build_log add "Rust" "${RUST_VERSION}" "https://sh.rustup.rs" && \
-    container_build_log add "Authentik" "${AUTHENTIK_VERSION}" && \
+    nfx build log image && \
+    . /tmp/builder-versions.env && \
+    AUTHENTIK_VERSION="${AUTHENTIK_VERSION#version/}" && \
+    nfx build log add "Go" "${GO_VERSION}" "https://go.dev" && \
+    nfx build log add "Rust" "${RUST_VERSION}" "https://sh.rustup.rs" && \
+    nfx build log add "Authentik" "${AUTHENTIK_VERSION}" && \
     rm -f /tmp/builder-versions.env && \
-    create_user ${AUTHENTIK_USER} 1000 ${AUTHENTIK_GROUP} 1000 /opt/authentik && \
-    package update && \
-    package upgrade && \
-    package install \
+    nfx user add --uid 1000 --gid 1000 --group ${AUTHENTIK_GROUP} --home /opt/authentik ${AUTHENTIK_USER} && \
+    nfx package update && \
+    nfx package upgrade && \
+    nfx package install \
                         OUTPOST_RUN_DEPS \
                         && \
-    if var_true "${BUILD_GUACD}" ; then \
-        if var_true "${BUILD_RAC}" ; then \
-            package install GUACD_RUN_DEPS && \
-            container_build_log add "guacd" "package" "https://guacamole.apache.org" ; \
+    if [ "${BUILD_GUACD}" = "TRUE" ]; then \
+        if [ "${BUILD_RAC}" = "TRUE" ]; then \
+            nfx package install GUACD_RUN_DEPS && \
+            nfx build log add "guacd" "package" "https://guacamole.apache.org" ; \
         else \
             echo "WARNING: BUILD_GUACD=TRUE without BUILD_RAC=TRUE, ignoring" >&2 ; \
         fi ; \
     fi && \
     chown -R "${AUTHENTIK_USER}":"${AUTHENTIK_GROUP}" /opt/authentik && \
-    var_true "${BUILD_PROXY}" || rm -f /usr/local/bin/authentik && \
-    var_true "${BUILD_LDAP}" || rm -f /usr/local/bin/authentik-ldap && \
-    var_true "${BUILD_RADIUS}" || rm -f /usr/local/bin/authentik-radius && \
-    var_true "${BUILD_RAC}" || rm -f /usr/local/bin/authentik-rac && \
+    [ "${BUILD_PROXY}" = "TRUE" ] || rm -f /usr/local/bin/authentik && \
+    [ "${BUILD_LDAP}" = "TRUE" ] || rm -f /usr/local/bin/authentik-ldap && \
+    [ "${BUILD_RADIUS}" = "TRUE" ] || rm -f /usr/local/bin/authentik-radius && \
+    [ "${BUILD_RAC}" = "TRUE" ] || rm -f /usr/local/bin/authentik-rac && \
     if \
         [ ! -x /usr/local/bin/authentik ] && \
         [ ! -x /usr/local/bin/authentik-ldap ] && \
         [ ! -x /usr/local/bin/authentik-radius ] && \
         [ ! -x /usr/local/bin/authentik-rac ] \
         ; then \
-            echo "ERROR: all BUILD_* toggles are FALSE - image would contain no outpost binary@" >&2 && \
+            echo "ERROR: all BUILD_* toggles are FALSE - image would contain no outpost binary" >&2 && \
             exit 1 ; \
     fi ; \
-    package cleanup
+    nfx package cleanup
 
 EXPOSE 9000 9443 9300 9301 9302 9303 3389 6636 1812/udp
 

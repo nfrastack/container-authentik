@@ -1,0 +1,40 @@
+# SPDX-FileCopyrightText: © 2026 Nfrastack <code@nfrastack.com>
+#
+# SPDX-License-Identifier: MIT
+
+[service]
+manifest_version = 1
+command = /usr/local/bin/authentik-radius
+user = ${OUTPOST_USER}
+name = outpost-radius
+version_from = buildlog:Authentik
+
+[env]
+HOME = /opt/authentik
+AUTHENTIK_TOKEN = ${AUTHENTIK_TOKEN_RADIUS}
+AUTHENTIK_HOST = ${AUTHENTIK_HOST_RADIUS}
+AUTHENTIK_INSECURE = ${AUTHENTIK_INSECURE_RADIUS}
+AUTHENTIK_HOST_BROWSER = ${AUTHENTIK_HOST_BROWSER}
+AUTHENTIK_LISTEN__METRICS = ${AUTHENTIK_LISTEN__METRICS:-[::]:${RADIUS_METRICS_PORT}}
+PROMETHEUS_MULTIPROC_PATH = ${METRICS_PATH%/}/radius
+AUTHENTIK_LOG_LEVEL = ${AUTHENTIK_LOG_LEVEL:-${LOG_LEVEL}}
+
+[log]
+type = file
+path = ${RADIUS_LOG_PATH%/}/${RADIUS_LOG_FILE}
+prefix = [outpost-radius]
+prefix_file =
+timestamp_file =
+owner = ${OUTPOST_USER}:${OUTPOST_GROUP}
+mode = 640
+rotate = true
+
+[if:RADIUS_LOG_TYPE=console]
+log.type = console
+
+[if:RADIUS_LOG_TYPE=both]
+log.type = both
+
+[restart]
+restarts = 0
+forever = true

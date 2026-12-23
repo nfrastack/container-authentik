@@ -1,0 +1,40 @@
+# SPDX-FileCopyrightText: © 2026 Nfrastack <code@nfrastack.com>
+#
+# SPDX-License-Identifier: MIT
+
+[service]
+manifest_version = 1
+command = /usr/local/bin/authentik-ldap
+user = ${OUTPOST_USER}
+name = outpost-ldap
+version_from = buildlog:Authentik
+
+[env]
+HOME = /opt/authentik
+AUTHENTIK_TOKEN = ${AUTHENTIK_TOKEN_LDAP}
+AUTHENTIK_HOST = ${AUTHENTIK_HOST_LDAP}
+AUTHENTIK_INSECURE = ${AUTHENTIK_INSECURE_LDAP}
+AUTHENTIK_HOST_BROWSER = ${AUTHENTIK_HOST_BROWSER}
+AUTHENTIK_LISTEN__METRICS = ${AUTHENTIK_LISTEN__METRICS:-[::]:${LDAP_METRICS_PORT}}
+PROMETHEUS_MULTIPROC_PATH = ${METRICS_PATH%/}/ldap
+AUTHENTIK_LOG_LEVEL = ${AUTHENTIK_LOG_LEVEL:-${LOG_LEVEL}}
+
+[log]
+type = file
+path = ${LDAP_LOG_PATH%/}/${LDAP_LOG_FILE}
+prefix = [outpost-ldap]
+prefix_file =
+timestamp_file =
+owner = ${OUTPOST_USER}:${OUTPOST_GROUP}
+mode = 640
+rotate = true
+
+[if:LDAP_LOG_TYPE=console]
+log.type = console
+
+[if:LDAP_LOG_TYPE=both]
+log.type = both
+
+[restart]
+restarts = 0
+forever = true

@@ -21,9 +21,9 @@ ARG \
     AUTHENTIK_USER \
     AUTHENTIK_GROUP
 
-COPY CHANGELOG.md /usr/src/container/CHANGELOG.md
-COPY LICENSE /usr/src/container/LICENSE
-COPY README.md /usr/src/container/README.md
+ARG GIT_SHA
+
+COPY CHANGELOG.md LICENSE README.md build-rules /usr/src/container/
 
 COPY --from=nfrastack/authentik-builder:local /out/bin/authentik /usr/local/bin/authentik
 COPY --from=nfrastack/authentik-builder:local /out/blueprints/ /blueprints/
@@ -40,6 +40,7 @@ ENV \
     IMAGE_REPO_URL="https://github.com/nfrastack/container-authentik/"
 
 RUN echo "" && \
+    set -a && \
     BUILD_ENV=" \
                 10-nginx/ENABLE_NGINX=FALSE \
                 10-nginx/NGINX_SITE_ENABLED='authentik' \
@@ -65,19 +66,19 @@ RUN echo "" && \
                                     zlib \
                                   " \
                                   && \
-    source /container/base/functions/container/build && \
-    container_build_log image && \
-    source /tmp/builder-versions.env && \
-    container_build_log add "Python" "${PYTHON_VERSION}" "https://python.org" && \
-    container_build_log add "Rust" "${RUST_VERSION}" "https://sh.rustup.rs" && \
-    container_build_log add "Go" "${GO_VERSION}" "https://go.dev" && \
-    container_build_log add "pnpm" "${PNPM_VERSION}" "https://pnpm.io" && \
-    container_build_log add "Authentik" "${AUTHENTIK_VERSION}" && \
+    nfx build log image && \
+    . /tmp/builder-versions.env && \
+    AUTHENTIK_VERSION="${AUTHENTIK_VERSION#version/}" && \
+    nfx build log add "Python" "${PYTHON_VERSION}" "https://python.org" && \
+    nfx build log add "Rust" "${RUST_VERSION}" "https://sh.rustup.rs" && \
+    nfx build log add "Go" "${GO_VERSION}" "https://go.dev" && \
+    nfx build log add "pnpm" "${PNPM_VERSION}" "https://pnpm.io" && \
+    nfx build log add "Authentik" "${AUTHENTIK_VERSION}" && \
     rm -f /tmp/builder-versions.env && \
-    create_user ${AUTHENTIK_USER} 1000 ${AUTHENTIK_GROUP} 1000 /opt/authentik && \
-    package update && \
-    package upgrade && \
-    package install \
+    nfx user add --uid 1000 --gid 1000 --group ${AUTHENTIK_GROUP} --home /opt/authentik ${AUTHENTIK_USER} && \
+    nfx package update && \
+    nfx package upgrade && \
+    nfx package install \
                         AUTHENTIK_BUILD_DEPS \
                         AUTHENTIK_RUN_DEPS \
                         && \
@@ -87,20 +88,36 @@ RUN echo "" && \
                     | xargs -r scanelf --needed --nobanner --format '%n#p' 2>/dev/null \
                     | tr ',' '\n' | sort -u \
                     | awk 'system("[ -e /usr/local/lib/" $1 " ] || [ -e /opt/authentik/lib/" $1 " ]") == 0 { next } { print "so:" $1 }') && \
+    PROVIDERS_TO_ADD="" && \
     for _lib in ${PROVIDERS} ; do \
-        apk add -t .authentik-providers-deps "${_lib}" || echo "WARNING: no Alpine provider for ${_lib}, skipping" >&2 ; \
+        if apk add --simulate "${_lib}" >/dev/null 2>&1 ; then \
+            PROVIDERS_TO_ADD="${PROVIDERS_TO_ADD} ${_lib}" ; \
+        else \
+            echo "INFO: no Alpine provider for ${_lib}, skipping" >&2 ; \
+        fi ; \
     done && \
+    if [ -n "${PROVIDERS_TO_ADD}" ] ; then \
+        apk add -t .authentik-providers-deps ${PROVIDERS_TO_ADD} ; \
+    fi && \
     mkdir -p \
                 /blueprints \
                 /usr/share/authentik \
                 && \
+    sed -i '1s|^#!.*ak-root.*|#!/opt/authentik/bin/python|' \
+                /usr/share/authentik/lifecycle/*.py \
+                /usr/share/authentik/manage.py && \
+    mkdir -p /ak-root && ln -s /opt/authentik /ak-root/.venv && \
     chown -R "${AUTHENTIK_USER}":"${AUTHENTIK_GROUP}" \
                 /blueprints \
                 /opt/authentik \
                 /usr/share/authentik \
                 && \
-    ln -s /usr/share/authentik/lifecycle/ak /usr/local/bin/ak && \
+    ln -s /usr/share/authentik/lifecycle/ak.py /usr/local/bin/ak && \
+    ln -s /usr/local/bin/python3 /usr/bin/python3 && \
     ln -s /usr/share/authentik/web /web && \
+    mkdir -p /media /certs /templates /logs/authentik /etc/nginx/server.conf.d && \
+    { chgrp -R 0 /etc/nginx /media /certs /templates /logs /data /container /var/cache/nginx 2>/dev/null || true ; } && \
+    { chmod -R g+w /etc/nginx /media /certs /templates /logs /data /container /var/cache/nginx 2>/dev/null || true ; } && \
     /opt/authentik/bin/python -c "import django_channels_postgres, django_dramatiq_postgres, django_postgres_cache, guardian; print('editable imports OK')" && \
     rm -f \
             /usr/local/bin/pn \
@@ -108,9 +125,9 @@ RUN echo "" && \
             /usr/local/lib/libpython*.a \
             && \
     \
-    package remove \
+    nfx package remove \
                     AUTHENTIK_BUILD_DEPS \
                     && \
-    package cleanup
+    nfx package cleanup
 
 COPY server/rootfs /

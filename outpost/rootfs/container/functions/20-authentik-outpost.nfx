@@ -1,0 +1,98 @@
+# SPDX-FileCopyrightText: © 2026 Nfrastack <code@nfrastack.com>
+#
+# SPDX-License-Identifier: MIT
+
+[func.outpost_configure]
+
+[func.outpost_configure.body.mode-proxy]
+[if:OUTPOST_TYPE=*proxy*]
+op = env
+set = ENABLE_PROXY=true
+
+[func.outpost_configure.body.mode-ldap]
+[if:OUTPOST_TYPE=*ldap*]
+op = env
+set = ENABLE_LDAP=true
+
+[func.outpost_configure.body.mode-radius]
+[if:OUTPOST_TYPE=*radius*]
+op = env
+set = ENABLE_RADIUS=true
+
+[func.outpost_configure.body.mode-rac]
+[if:OUTPOST_TYPE=*rac*]
+op = env
+set = ENABLE_RAC=true
+
+[func.outpost_configure.body.check-proxy-binary]
+[if:ENABLE_PROXY=true]
+[if:file:/usr/local/bin/authentik=missing]
+op = require
+var = OUTPOST_PROXY_BINARY
+message = OUTPOST_TYPE entry 'proxy' needs /usr/local/bin/authentik, which is not in this image (rebuild with BUILD_PROXY=TRUE)
+on-fail = exit
+
+[func.outpost_configure.body.check-ldap-binary]
+[if:ENABLE_LDAP=true]
+[if:file:/usr/local/bin/authentik-ldap=missing]
+op = require
+var = OUTPOST_LDAP_BINARY
+message = OUTPOST_TYPE entry 'ldap' needs /usr/local/bin/authentik-ldap, which is not in this image (rebuild with BUILD_LDAP=TRUE)
+on-fail = exit
+
+[func.outpost_configure.body.check-radius-binary]
+[if:ENABLE_RADIUS=true]
+[if:file:/usr/local/bin/authentik-radius=missing]
+op = require
+var = OUTPOST_RADIUS_BINARY
+message = OUTPOST_TYPE entry 'radius' needs /usr/local/bin/authentik-radius, which is not in this image (rebuild with BUILD_RADIUS=TRUE)
+on-fail = exit
+
+[func.outpost_configure.body.check-rac-binary]
+[if:ENABLE_RAC=true]
+[if:file:/usr/local/bin/authentik-rac=missing]
+op = require
+var = OUTPOST_RAC_BINARY
+message = OUTPOST_TYPE entry 'rac' needs /usr/local/bin/authentik-rac, which is not in this image (rebuild with BUILD_RAC=TRUE)
+on-fail = exit
+
+[func.outpost_bootstrap_filesystem]
+
+[func.outpost_bootstrap_filesystem.body.log-dir]
+op = create_folder
+path = ${LOG_PATH}
+owner = ${OUTPOST_USER:-authentik}:${OUTPOST_GROUP:-authentik}
+mode = 755
+on-fail = warn
+
+[func.outpost_bootstrap_filesystem.body.metrics-proxy]
+[if:ENABLE_PROXY=true]
+op = create_folder
+path = ${METRICS_PATH%/}/proxy
+owner = ${OUTPOST_USER:-authentik}:${OUTPOST_GROUP:-authentik}
+mode = 755
+on-fail = warn
+
+[func.outpost_bootstrap_filesystem.body.metrics-ldap]
+[if:ENABLE_LDAP=true]
+op = create_folder
+path = ${METRICS_PATH%/}/ldap
+owner = ${OUTPOST_USER:-authentik}:${OUTPOST_GROUP:-authentik}
+mode = 755
+on-fail = warn
+
+[func.outpost_bootstrap_filesystem.body.metrics-radius]
+[if:ENABLE_RADIUS=true]
+op = create_folder
+path = ${METRICS_PATH%/}/radius
+owner = ${OUTPOST_USER:-authentik}:${OUTPOST_GROUP:-authentik}
+mode = 755
+on-fail = warn
+
+[func.outpost_bootstrap_filesystem.body.metrics-rac]
+[if:ENABLE_RAC=true]
+op = create_folder
+path = ${METRICS_PATH%/}/rac
+owner = ${OUTPOST_USER:-authentik}:${OUTPOST_GROUP:-authentik}
+mode = 755
+on-fail = warn
